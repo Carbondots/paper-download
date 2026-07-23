@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "download": {
+    "timeout_seconds": 45,
+    "trust_env": false,
+    "max_attempts": 3,
+    "min_pdf_bytes": 1024,
+    "max_pdf_candidates": 8,
+    "max_pdf_bytes": 157286400,
+    "max_browser_memory_pdf_bytes": 33554432,
+    "max_html_bytes": 2097152,
+    "delay_seconds": [1.5, 4.0],
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
+  },
+  "browser": {
+    "headless": false,
+    "channel": "",
+    "executable_path": "",
+    "profile_dir": "_private_runtime/browser_profile",
+    "navigation_timeout_ms": 90000,
+    "record_timeout_seconds": 180,
+    "manual_wait_seconds": 120,
+    "ui_scan_timeout_seconds": 60,
+    "click_settle_ms": 1000,
+    "download_stable_polls": 2,
+    "parallel_batch_size": 5,
+    "challenge_check_seconds": [120],
+    "retain_private_chromium": true,
+    "min_target_score": 200,
+    "score_margin": 20,
+    "screenshot_on_decision": true
+  },
+  "oa_sources": {
+    "enabled": true,
+    "crossref": true,
+    "europe_pmc": true,
+    "openalex": true,
+    "unpaywall": true
+  },
+  "paths": {
+    "pdf_dir": "pdfs",
+    "debug_dir": "_private_runtime/artifacts",
+    "registry_roots": []
+  },
+  "artifacts": {
+    "enabled": false,
+    "save_html": false,
+    "save_screenshot": false,
+    "body_excerpt_chars": 0
+  },
+  "throttle": {
+    "elsevier_max_per_60_minutes": 10,
+    "default_max_per_60_minutes": 0
+  },
+  "policy": {
+    "authorized_access_only": true,
+    "manual_challenge_only": false,
+    "auto_verification_before_handoff": true,
+    "challenge_auto_attempts": 2,
+    "browser_control_mode": "edge_login_playwright_managed_chromium_batch",
+    "direct_url_downloads": false,
+    "never_log_cookie_values": true,
+    "allow_profile_seed": true
+  }
+}

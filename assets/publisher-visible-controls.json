@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "actions": {
+    "cookie_accept": ["accept all", "accept all cookies", "accept cookies", "allow all", "agree", "i agree", "全部接受", "接受全部", "同意"],
+    "article_pdf": {
+      "generic": ["pdf", "view pdf", "download pdf", "open pdf"],
+      "oup": ["pdf", "download pdf"],
+      "rsc": ["download pdf", "pdf"],
+      "wiley": ["epdf", "pdf", "download pdf"],
+      "pnas": ["pdf", "download pdf"],
+      "acs": ["open pdf", "pdf"],
+      "elsevier": ["view pdf", "download pdf"]
+    },
+    "viewer_download": ["download", "download file", "save", "save file", "下载", "下载文件", "保存"]
+  },
+  "negative_labels": [
+    "download citation",
+    "citation",
+    "supplementary",
+    "supplementary data",
+    "supplementary table",
+    "supplementary files",
+    "supporting information",
+    "supporting info",
+    "download slide",
+    "full issue",
+    "download all",
+    "figures",
+    "figures & tables",
+    "export",
+    "references",
+    "permissions",
+    "get rights and content",
+    "recommended"
+  ],
+  "human_verification_labels": [
+    "captcha",
+    "turnstile",
+    "verify you are human",
+    "are you a robot",
+    "request verification",
+    "security verification",
+    "just a moment",
+    "cloudflare",
+    "人机验证",
+    "安全验证",
+    "验证您是真人"
+  ],
+  "safety": {
+    "challenge_priority": true,
+    "challenge_candidates_must_be_empty": true,
+    "allowed_control_types": ["Button", "Hyperlink"],
+    "never_use_uia_invoke": true,
+    "real_click_backend": "Win32 SendInput",
+    "elsevier_last": true
+  }
+}

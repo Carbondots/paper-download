@@ -1,0 +1,4 @@
+interface:
+  display_name: "Paper Download"
+  short_description: "Resumable verified PDF batches with rate-limit stops"
+  default_prompt: "Use $paper-download to retrieve and verify lawful article PDFs in resumable batches, preserve the private Chromium session, and stop affected publishers on daily limits."
