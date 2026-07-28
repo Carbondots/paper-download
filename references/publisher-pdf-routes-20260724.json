@@ -1,0 +1,249 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-07-24",
+  "rules": {
+    "fresh_dom_required": true,
+    "identity_required": true,
+    "validate_pdf": ["magic", "minimum_size", "eof", "sha256"],
+    "screenshot_pack": {
+      "full_page": true,
+      "viewport_positions": ["top_1", "top_2", "top_3", "bottom_3", "bottom_2", "bottom_1"],
+      "deduplicate_equal_scroll_positions": true,
+      "record": ["viewport", "device_pixel_ratio", "visual_scale", "scroll_y", "scroll_height", "redacted_url"]
+    },
+    "hard_negative_matching": {
+      "mode": "case_insensitive_token_or_phrase",
+      "single_token_regex_template": "(?<![a-z0-9]){term}s?(?![a-z0-9])",
+      "substring_matching_forbidden": true,
+      "example": {
+        "negative_token": "citation",
+        "must_not_match": ["excitation", "excitation-independent", "excitation-responsive"]
+      }
+    },
+    "workspace_edge_viewer_save_forbidden": true,
+    "workspace_edge_viewer_native_dialog_guard": {
+      "forbidden_controls": ["Save (Ctrl+S)", "保存 (Ctrl+S)", "equivalent viewer Save command"],
+      "forbidden_keyboard_fallbacks": ["Ctrl+S", "Enter on a focused viewer Save control"],
+      "forbidden_native_ui": ["Windows Save As", "Windows 另存为"],
+      "allowed_byte_paths": [
+        "authenticated in-page fetch",
+        "exact current-DOI or current-PII application/pdf response body",
+        "Page.getResourceContent",
+        "exact resource or cache body",
+        "validated already-loaded viewer bytes"
+      ],
+      "on_unavailable": "persist page_confirmation_needed without invoking or retrying viewer Save"
+    }
+  },
+  "publishers": {
+    "wiley": {
+      "hosts": [
+        "onlinelibrary.wiley.com",
+        "advanced.onlinelibrary.wiley.com",
+        "chemistry-europe.onlinelibrary.wiley.com",
+        "aces.onlinelibrary.wiley.com"
+      ],
+      "visual_location": "Article header action row immediately below DOI metadata and above Abstract; PDF is left of CITE, TOOLS, and SHARE.",
+      "visual_anchors": {
+        "above": "Abstract or article body",
+        "near": "current article DOI metadata",
+        "pdf_control_label": "PDF or ePDF"
+      },
+      "primary_controls": [
+        {
+          "priority": 1,
+          "label": "PDF",
+          "path_template": "/doi/pdf/{doi}",
+          "require_exact_current_doi": true
+        },
+        {
+          "priority": 2,
+          "label": "PDF or ePDF",
+          "path_template": "/doi/epdf/{doi}",
+          "require_exact_current_doi": true
+        }
+      ],
+      "result_controls": [
+        {
+          "label": "Download",
+          "path_template": "/doi/pdfdirect/{doi}",
+          "require_exact_current_doi": true,
+          "applies_after": ["/doi/pdf/{doi}", "/doi/epdf/{doi}"]
+        }
+      ],
+      "viewer_identity": {
+        "top_level_path_template": "/doi/pdf/{doi}",
+        "original_pdf_path_template": "/doi/pdfdirect/{doi}",
+        "require_exact_current_doi_on_both": true
+      },
+      "download_sequence": [
+        "Classify the page as an ordinary article even when fixed header navigation contains Login, if exactly one visible current-DOI PDF/ePDF control exists.",
+        "Prefer the visible current-DOI /doi/pdf/ control shown below DOI metadata.",
+        "The verified Wiley sequence is the freshly pinned PDF control -> /doi/pdf/{doi} viewer -> exact /doi/pdfdirect/{doi} PDF resource; bind both viewer paths to the current DOI.",
+        "When /doi/pdf/{doi} returns an HTML viewer, use authenticated in-page fetch, exact response/resource/cache content, or validated loaded bytes for its unique /doi/pdfdirect/{doi}; do not invoke viewer Save.",
+        "If only /doi/epdf/ is available, open the pinned control and accept only one visible /doi/pdfdirect/{doi} Download control or one uniquely loaded signed resource for that exact path.",
+        "Do not require a second viewer Download control when /doi/pdf/{doi} already returned validated PDF bytes.",
+        "In workspace Edge, install exact-DOI PDF response capture before clicking; never click the Edge viewer Save (Ctrl+S), press Ctrl+S, or press Enter on a focused viewer Save control because any of them may open a native Save As dialog."
+      ],
+      "hard_exclusions": [
+        "Recommended or Related right rail",
+        "Figures",
+        "References",
+        "CITE",
+        "TOOLS",
+        "SHARE",
+        "supporting information",
+        "fixed Login or Register navigation",
+        "Edge viewer Save (Ctrl+S) or 保存 (Ctrl+S)"
+      ]
+    },
+    "acs": {
+      "hosts": ["pubs.acs.org"],
+      "visual_location": "Article action area near the title and DOI; use the main PDF control for the current DOI.",
+      "primary_controls": [
+        {
+          "priority": 1,
+          "label": "PDF",
+          "path_template": "/doi/pdf/{doi}",
+          "require_exact_current_doi": true
+        }
+      ],
+      "download_sequence": [
+        "Select exactly one visible current-DOI /doi/pdf/ anchor.",
+        "Install exact-current-DOI application/pdf response capture before the publisher PDF click, then try one authenticated in-page fetch and use the freshly pinned control only for an allowed fallback.",
+        "Accept only the exact captured response body, Page.getResourceContent, exact resource/cache content, or validated already-loaded bytes for that DOI; never invoke Edge viewer Save, Ctrl+S, or Enter-on-Save.",
+        "Validate and import before closing the article or PDF page."
+      ],
+      "hard_exclusions": ["Cite", "Share", "references", "supporting information", "figures", "permissions"]
+    },
+    "rsc": {
+      "hosts": ["pubs.rsc.org"],
+      "visual_location": "Article action row directly below the DOI/Article history area and above the abstract or article body; when the page is scrolled, the same row may be pinned at the top of the viewport. The main PDF control is between Views and Share.",
+      "visual_anchors": {
+        "row_labels_in_order": ["Views", "PDF", "Share", "Cite", "Get permissions"],
+        "pdf_left_neighbor": "Views",
+        "pdf_right_neighbor": "Share",
+        "sticky_when_scrolled": true,
+        "pdf_accessible_name_template": "Open the PDF for {current_article_title} in another window",
+        "pdf_accessible_name_match": "case_insensitive_exact",
+        "require_unique_accessible_name_match": true
+      },
+      "primary_controls": [
+        {
+          "priority": 1,
+          "label": "PDF",
+          "path_contains": "/article-pdf/",
+          "path_template": "/{journal_code}/article-pdf/{volume}/{issue}/{first_page}/{article_id}/{doi_suffix}.pdf",
+          "path_identity": {
+            "required_segment": "/article-pdf/",
+            "basename_template": "{doi_suffix}.pdf",
+            "basename_match": "case_insensitive_exact",
+            "query_and_fragment_ignored_for_identity": true
+          },
+          "require_current_doi_suffix": true
+        },
+        {
+          "priority": 1,
+          "label": "PDF",
+          "path_contains": "/article-pdf/doi/",
+          "path_template": "/{journal_code}/article-pdf/doi/10.1039/{doi_suffix}/{asset_id}/{doi_suffix}.pdf",
+          "path_identity": {
+            "required_segment": "/article-pdf/doi/10.1039/",
+            "basename_template": "{doi_suffix}.pdf",
+            "basename_match": "case_insensitive_exact",
+            "query_and_fragment_ignored_for_identity": true
+          },
+          "require_current_doi_suffix": true
+        }
+      ],
+      "delivery_routes": [
+        {
+          "host": "rscj.silverchair-cdn.com",
+          "path_template": "/rscj/content_public/journal/{journal_code}/{volume}/{issue}/10.1039_{doi_suffix}/1/{doi_suffix}.pdf",
+          "require_exact_current_doi_suffix": true,
+          "basename_match": "case_insensitive_exact",
+          "allowed_byte_paths": [
+            "exact captured application/pdf response body",
+            "Page.getResourceContent",
+            "exact resource or cache body",
+            "validated already-loaded viewer bytes"
+          ]
+        }
+      ],
+      "download_sequence": [
+        "Locate the header action row at the top of the article or in its pinned top-of-viewport form; select PDF only when it is bracketed by Views and Share or is the unique exact accessible-name match Open the PDF for {current_article_title} in another window.",
+        "Exclude supplementary or ESI PDF controls and figure-level View large or Download slide controls before ranking.",
+        "Require /article-pdf/ plus a basename exactly equal to the current DOI suffix followed by .pdf; do not accept a substring-only DOI match.",
+        "Match negative terms as tokens or phrases. In particular, citation must not match excitation, excitation-independent, or excitation-responsive in the article title or accessible name.",
+        "Install exact-route response capture before clicking, then try one authenticated in-page fetch of the unique current-article PDF route.",
+        "If direct fetch is denied, click only the freshly pinned main-PDF control. Accept a matching rscj.silverchair-cdn.com delivery route only when its DOI directory and PDF basename both exactly equal the current DOI suffix, then use the exact captured response, resource/cache body, or validated loaded bytes.",
+        "Never use the Edge viewer Save command, Ctrl+S, or Enter-on-Save fallback.",
+        "Classify purchase_only only from access-entitlement UI such as an explicit available-to-purchase, buy, rent, or sign-in-to-access control near the article action/header area and only when no unique current-DOI main PDF exists. Never infer a paywall from ordinary article-body methods text such as reagents were purchased from a supplier.",
+        "If bounded access UI offers sign-in or institutional recovery, record login and retain the target for re-authentication. If it explicitly proves purchase-only access with no recoverable sign-in path and no main PDF, record access_denied and close only after persistence."
+      ],
+      "hard_exclusions": [
+        "supplementary",
+        "supplementary data",
+        "ESI",
+        "supporting information",
+        "references",
+        "citation export",
+        "Download slide",
+        "View large",
+        "Edge viewer Save (Ctrl+S) or 保存 (Ctrl+S)"
+      ]
+    },
+    "elsevier": {
+      "hosts": ["www.sciencedirect.com", "pdf.sciencedirectassets.com"],
+      "visual_location": "ScienceDirect article-header action area near the title/metadata and before the Abstract or article body; use only the visible View PDF control whose /pdfft path contains the exact current article PII.",
+      "visual_anchors": {
+        "near": "current article title and metadata",
+        "above": "Abstract or article body",
+        "pdf_control_label": "View PDF or PDF"
+      },
+      "primary_controls": [
+        {
+          "priority": 1,
+          "label": "View PDF or PDF",
+          "path_template": "/science/article/pii/{pii}/pdfft",
+          "require_exact_current_pii": true
+        }
+      ],
+      "result_routes": [
+        {
+          "host": "pdf.sciencedirectassets.com",
+          "path_template": "/{asset_group}/{issue_bundle}/1-s2.0-{pii}/main.pdf",
+          "require_exact_current_pii": true,
+          "signed_query_allowed_in_live_page": true,
+          "persist_signed_query": false
+        }
+      ],
+      "viewer_settle": {
+        "minimum_seconds_before_loaded_byte_probe": 6,
+        "reclassify_after_settle": true,
+        "do_not_repeat_publisher_click_during_settle": true
+      },
+      "download_sequence": [
+        "Derive one non-conflicting current PII from the manifest article route.",
+        "If the Other users also viewed these articles modal obscures the article, close only its unique close-window control; never use its Download (n) PDFs bulk control.",
+        "Require exactly one visible current-PII /pdfft control and recheck its fingerprint before clicking.",
+        "Accept only a PDF page or viewer whose path PII equals the manifest PII.",
+        "After the matching PDF viewer opens, allow about 6 seconds for the viewer/resource to settle before the first loaded-byte probe; reclassify after settling and do not click View PDF again during that interval.",
+        "Accept only the signed pdf.sciencedirectassets.com path whose 1-s2.0-{pii}/main.pdf component exactly matches the current PII; keep the signed query live-only.",
+        "When that exact signed main.pdf is already loaded after verification, try authenticated fetch, Page.getResourceContent, exact resource/cache content, and validated loaded bytes before any reload; reloading first can invalidate the signed route or re-enter verification.",
+        "Use the loaded-viewer byte path only when all saved-edit, password, serialization, and textbox-state safety checks pass.",
+        "In workspace Edge, install exact-PII PDF response capture before the /pdfft click; use only authenticated in-page fetch, exact response/resource/cache content, or validated already-loaded bytes.",
+        "Never click the Edge viewer Save (Ctrl+S), press Ctrl+S, or press Enter on a focused viewer Save control because any of them may open a native Save As dialog."
+      ],
+      "hard_exclusions": [
+        "Other users also viewed",
+        "Download (n) PDFs",
+        "recommended articles",
+        "reference article PDF",
+        "supplementary material",
+        "export and citation controls",
+        "Edge viewer Save (Ctrl+S) or 保存 (Ctrl+S)"
+      ]
+    }
+  }
+}

@@ -18,6 +18,12 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 # Stop at whitespace/quotes, then trim only clearly external punctuation below.
 DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"']+", re.IGNORECASE)
 INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+PDF_PRINT_ARTIFACT_MARKERS = (
+    b"/Producer (Skia/PDF",
+    b"/Producer(Microsoft Print To PDF",
+    b"/Producer (Microsoft Print To PDF",
+)
+PDF_MARKER_SCAN_BYTES = 64 * 1024
 
 
 def configure_utf8_console() -> None:
@@ -159,10 +165,18 @@ def sanitize_for_log(value: Any, key: str = "") -> Any:
     return value
 
 
+def _has_disallowed_pdf_print_marker(*chunks: bytes) -> bool:
+    sample = b"".join(chunks)
+    return any(marker in sample for marker in PDF_PRINT_ARTIFACT_MARKERS)
+
+
 def is_pdf_bytes(data: bytes, min_bytes: int = 1024, max_bytes: int = 0) -> bool:
     if len(data) < int(min_bytes) or (max_bytes and len(data) > int(max_bytes)):
         return False
-    return data[:32].lstrip().startswith(b"%PDF") and b"%%EOF" in data[-4096:]
+    if not data[:32].lstrip().startswith(b"%PDF") or b"%%EOF" not in data[-4096:]:
+        return False
+    scan = int(PDF_MARKER_SCAN_BYTES)
+    return not _has_disallowed_pdf_print_marker(data[:scan], data[-scan:])
 
 
 def is_pdf_file(path: Path, min_bytes: int = 1024, max_bytes: int = 0) -> bool:
@@ -172,9 +186,18 @@ def is_pdf_file(path: Path, min_bytes: int = 1024, max_bytes: int = 0) -> bool:
             return False
         with path.open("rb") as handle:
             head = handle.read(32)
+            handle.seek(0)
+            marker_head = handle.read(PDF_MARKER_SCAN_BYTES)
+            marker_tail_offset = max(0, size - PDF_MARKER_SCAN_BYTES)
+            handle.seek(marker_tail_offset)
+            marker_tail = handle.read()
             handle.seek(max(0, size - 4096))
             tail = handle.read()
-            return head.lstrip().startswith(b"%PDF") and b"%%EOF" in tail
+            return (
+                head.lstrip().startswith(b"%PDF")
+                and b"%%EOF" in tail
+                and not _has_disallowed_pdf_print_marker(marker_head, marker_tail)
+            )
     except OSError:
         return False
 

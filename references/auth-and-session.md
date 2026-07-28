@@ -1,8 +1,8 @@
 # Authentication and session boundary
 
-The user performs credential entry, OTP, and all challenge verification in a normal browser. After the page is an ordinary article/PDF state, the Skill performs repetitive Cookie/PDF/viewer-download clicks.
+The user performs credential entry, OTP, institution selection, and every complex or unresolved challenge verification in a normal browser. Except for Elsevier, the Skill may first make at most two bounded attempts on a simple visible Continue/Verify button, checkbox-style robot check, or unambiguous visible slider. After the page is an ordinary article/PDF state, the Skill performs repetitive Cookie/PDF/viewer-download actions.
 
-After `已登录`, record only publisher names and confirmation time. Never request or log passwords, OTPs, cookie values, or authorization tokens.
+After `已登录`, the human-facing login audit records only publisher names and confirmation time. Technical session-ownership state may also record the workspace session ID, browser PID and creation marker, profile fingerprint, loopback endpoint, and owned target IDs; none of these may contain credentials or Cookie values. Never request or log passwords, OTPs, cookie values, or authorization tokens.
 
 For the default live-session transfer into private Playwright Chromium:
 
@@ -26,6 +26,14 @@ Both the workspace Edge and private Chromium commands are built from a fixed swi
 After a retained challenge is completed manually, reconnect only when the user explicitly supplies `--confirm-user-verified`. Never interpret elapsed time as proof that a verification succeeded.
 
 If a retained page still requires credentials, OTP, account login, or institution selection, run `login-open` again with the same workspace-managed Edge profile and keep Edge open. After `login-confirm`, run `playwright-batch --refresh-retained-session --authorize-session-transfer --reuse-live-edge-session`. Validate the new Edge identity and the existing Chromium PID/endpoint/target map, query cookies only for retained record domains, inject them into that Chromium context in memory, and reload only retained login/auth-missing pages. Never start a second Chromium or ask the user to enter credentials in private Chromium as the normal path.
+
+Elsevier insufficient-permission/entitlement UI is not automatically a login
+failure. Finish other ordinary accessible records, then perform the fixed
+three-round private-context close/reopen recovery described in the decision
+flow. Re-run login only when fresh UI offers a real credential, institution,
+or session-recovery route. After round 3 remains denied, request the exact PDF
+for validated `import-visible`; do not ask the user to diagnose or propose a
+refresh sequence.
 
 For verification gates that remain inside the retained Chromium, perform at most two bounded visible attempts on simple continue/verify buttons, checkbox-style robot checks, or slider drags. If those attempts do not clear the gate, preserve the exact page and hand it to the user.
 

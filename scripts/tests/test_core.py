@@ -270,6 +270,16 @@ class InputAndClassificationTests(unittest.TestCase):
         self.assertFalse(is_pdf_bytes(b"<html>not pdf</html>" * 100, 1024, 10_000))
         self.assertFalse(is_pdf_bytes(valid_pdf(), 1024, 100))
 
+    def test_pdf_validation_rejects_browser_print_artifacts(self):
+        for producer in (
+            b"/Producer (Skia/PDF m140)",
+            b"/Producer(Microsoft Print To PDF)",
+            b"/Producer (Microsoft Print To PDF)",
+        ):
+            with self.subTest(producer=producer):
+                printed_page = valid_pdf(producer)
+                self.assertFalse(is_pdf_bytes(printed_page, 1024, 10_000))
+
     def test_raw_pdf_classification_requires_magic_not_header_alone(self):
         self.assertEqual(classify_page("https://example.org/a", "", "%PDF-1.7 binary", "application/pdf")["state"], "pdf")
         self.assertNotEqual(classify_page("https://example.org/a", "", "plain text", "application/pdf")["state"], "pdf")
