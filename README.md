@@ -1,6 +1,6 @@
 # Paper Download
 
-面向 Codex 的可恢复、可审计、合法授权优先的学术论文 PDF 获取 Skill。  
+面向 Codex 的可恢复、可审计、合法授权优先的学术论文 PDF 获取 Skill。
 A resumable, auditable, authorization-first Codex Skill for acquiring academic article PDFs.
 
 [中文](#中文介绍) · [English](#english-overview) · [快速开始](#快速开始--quick-start) · [状态机](#状态与处理逻辑--state-machine) · [安全边界](#安全与合规--security-and-compliance)
