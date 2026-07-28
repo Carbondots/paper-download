@@ -92,8 +92,13 @@ _RETAINED_BLOCKED_STATES = {
     "daily_limit",
 }
 _PERSISTABLE_NONORDINARY_STATES = _RETAINED_BLOCKED_STATES | {
+    "access_denied",
     "not_found",
 }
+_ELSEVIER_PERMISSION_RETRY_MAX = 3
+_ELSEVIER_PERMISSION_RETRY_RE = re.compile(
+    r"^elsevier_permission_retry_pending_(\d+)_of_3(?:[:]|$)"
+)
 
 
 def _page_target_id(context, page) -> str:
@@ -128,6 +133,70 @@ def _persistent_probe_status(
 
     normalized = str(state or "unknown")
     return normalized if normalized in _PERSISTABLE_NONORDINARY_STATES else fallback
+
+
+def _permission_retry_round(value: Mapping[str, Any]) -> int:
+    if str(value.get("publisher", "")).strip().lower() != "elsevier":
+        return 0
+    matched = _ELSEVIER_PERMISSION_RETRY_RE.match(
+        str(value.get("state_detail", "")).strip()
+    )
+    if not matched:
+        return 0
+    return min(_ELSEVIER_PERMISSION_RETRY_MAX, max(1, int(matched.group(1))))
+
+
+def _is_elsevier_permission_retry(value: Mapping[str, Any]) -> bool:
+    return _permission_retry_round(value) > 0
+
+
+def _apply_elsevier_permission_recovery(
+    workspace: Workspace,
+    row: Mapping[str, str],
+    result: Mapping[str, str],
+) -> Dict[str, str]:
+    if (
+        str(result.get("status", "")).strip().lower() != "access_denied"
+        or str(row.get("publisher", "")).strip().lower() != "elsevier"
+    ):
+        return dict(result)
+    current_round = _permission_retry_round(row)
+    evidence = str(result.get("state_detail", "")).strip()
+    if current_round >= _ELSEVIER_PERMISSION_RETRY_MAX:
+        detail = "elsevier_manual_download_required_after_permission_retry_3_of_3"
+        if evidence:
+            detail = "%s:%s" % (detail, evidence)
+        updated = workspace.update_row(
+            row["record_key"],
+            status="access_denied",
+            state_detail=detail[:500],
+            last_error="",
+        )
+        workspace.log_event(
+            "elsevier_permission_retry_exhausted",
+            updated,
+            retry_round=_ELSEVIER_PERMISSION_RETRY_MAX,
+            next_action="manual_download_then_import_visible",
+        )
+        return updated
+    next_round = current_round + 1
+    detail = "elsevier_permission_retry_pending_%s_of_3" % next_round
+    if evidence:
+        detail = "%s:%s" % (detail, evidence)
+    updated = workspace.update_row(
+        row["record_key"],
+        status="browser_needed",
+        state_detail=detail[:500],
+        last_error="",
+    )
+    workspace.log_event(
+        "elsevier_permission_retry_scheduled",
+        updated,
+        retry_round=next_round,
+        after_other_accessible_records=True,
+        requires_full_page_reopen=True,
+    )
+    return updated
 
 
 def _close_resolved_page(page) -> None:
@@ -746,8 +815,19 @@ def _select_representatives(
             "cookie_auth_missing",
             "page_confirmation_needed",
         }
-        ordinary = [item for item in available if str(item.get("status", "")) not in deferred]
-        available = ordinary or available
+        nonhuman = [
+            item for item in available if str(item.get("status", "")) not in deferred
+        ]
+        ordinary = [
+            item for item in nonhuman if not _is_elsevier_permission_retry(item)
+        ]
+        permission_retries = [
+            item for item in nonhuman if _is_elsevier_permission_retry(item)
+        ]
+        # An Elsevier entitlement denial is retried only after all other
+        # ordinary records have used their available routes.  Human-retained
+        # gates stay behind this autonomous retry lane.
+        available = ordinary or permission_retries or available
     limit = max(1, min(5, int(batch_size)))
     selected: List[Dict[str, Any]] = []
     if requested:
@@ -965,6 +1045,38 @@ def _close_restarted_profile_tabs(context) -> None:
         for page in context.pages
     ):
         raise PlaywrightBatchError("A crash-restored private Chromium tab could not be closed safely")
+
+
+def _reset_elsevier_permission_retry_pages(context) -> int:
+    """Close every task article/PDF tab before an entitlement retry round."""
+
+    live_pages = [page for page in list(context.pages) if not _page_is_closed(page)]
+    blank_pages = [
+        page
+        for page in live_pages
+        if str(getattr(page, "url", "") or "").strip().lower() == "about:blank"
+    ]
+    if blank_pages:
+        anchor = blank_pages[0]
+    else:
+        anchor = context.new_page()
+    closed = 0
+    for page in list(context.pages):
+        if page is anchor or _page_is_closed(page):
+            continue
+        _close_resolved_page(page)
+        closed += 1
+    remaining_nonblank = [
+        page
+        for page in list(context.pages)
+        if not _page_is_closed(page)
+        and str(getattr(page, "url", "") or "").strip().lower() != "about:blank"
+    ]
+    if remaining_nonblank:
+        raise PlaywrightBatchError(
+            "Elsevier permission retry requires every task article/PDF page to close"
+        )
+    return closed
 
 
 def _close_connected_cdp_browser(browser, expected_pid: int, timeout_seconds: float = 10.0) -> None:
@@ -4042,6 +4154,7 @@ def _automate_page_safely(workspace: Workspace, row: Mapping[str, str], page) ->
             state_detail="playwright_page_automation_failed:%s" % type(exc).__name__,
             last_error="",
         )
+    result = _apply_elsevier_permission_recovery(workspace, row, result)
     if not _result_requires_retained_page(result):
         _close_resolved_page(page)
     _record_stage_timing(
@@ -4453,6 +4566,22 @@ def _run_playwright_batch_impl(
                         break
         else:
             retained_results = []
+        retry_rows = [
+            pair for pair in record_rows if _is_elsevier_permission_retry(pair[1])
+        ]
+        ordinary_rows = [
+            pair for pair in record_rows if not _is_elsevier_permission_retry(pair[1])
+        ]
+        if retry_rows and ordinary_rows:
+            # Explicit mixed selections still honor the entitlement-retry
+            # barrier.  The retry records remain runnable for the next round.
+            record_rows = ordinary_rows
+            retry_rows = []
+        if retry_rows and existing_page_map:
+            # A full close/reopen round must never destroy retained
+            # challenge/login/manual ownership.  Finish those targets first.
+            record_rows = []
+            retry_rows = []
         # Keep Chromium's initial blank page alive.  With a CDP-attached
         # persistent context, closing the only target can invalidate the
         # context and make Target.createTarget fail on the next new_page().
@@ -4463,6 +4592,15 @@ def _run_playwright_batch_impl(
         del source_cookies
 
         pages = []
+        if retry_rows:
+            closed_for_retry = _reset_elsevier_permission_retry_pages(context)
+            for _, row in retry_rows:
+                workspace.log_event(
+                    "elsevier_permission_retry_page_reset",
+                    row,
+                    retry_round=_permission_retry_round(row),
+                    closed_task_pages=closed_for_retry,
+                )
         launch_started = time.monotonic()
         for item, row in record_rows:
             if pages:
@@ -4529,6 +4667,25 @@ def _run_playwright_batch_impl(
                     str(item.get("publisher", "generic")).strip().lower()
                     or "generic"
                 )
+            elif probe["state"] == "access_denied":
+                denied = workspace.update_row(
+                    row["record_key"],
+                    status="access_denied",
+                    state_detail=":".join(probe["signals"])[:500],
+                    last_error="",
+                )
+                result = _apply_elsevier_permission_recovery(
+                    workspace,
+                    row,
+                    denied,
+                )
+                imported.append(result)
+                processed.add(row["record_key"])
+                latest[row["record_key"]] = {
+                    "state": str(result.get("status", "access_denied")),
+                    "signals": [str(result.get("state_detail", ""))[:250]],
+                }
+                _close_resolved_page(page)
             elif probe["state"] in ("article", "pdf"):
                 initial_pending.append((item, row, page, probe))
             effective_probe = latest.get(row["record_key"], probe)
@@ -4544,7 +4701,11 @@ def _run_playwright_batch_impl(
         recovery_new_map = _build_retained_page_map(
             context,
             [(row, page) for _, row, page in pages],
-            {str(row["record_id"]) for _, row, _ in pages},
+            {
+                str(row["record_id"])
+                for _, row, _ in pages
+                if row["record_key"] not in processed
+            },
         )
         recovery_page_map = _merge_retained_page_maps(
             existing_page_map,
@@ -4552,6 +4713,8 @@ def _run_playwright_batch_impl(
         )
         recovery_entries = list(prior_retained_blocked) + list(prior_retained_manual)
         for item, row, _ in pages:
+            if row["record_key"] in processed:
+                continue
             state = str(latest.get(row["record_key"], {}).get("state", "page_confirmation_needed"))
             recovery_entries.append(
                 {
@@ -4849,6 +5012,25 @@ def _run_playwright_batch_impl(
                         str(item.get("publisher", "generic")).strip().lower()
                         or "generic"
                     )
+                elif probe["state"] == "access_denied":
+                    denied = workspace.update_row(
+                        row["record_key"],
+                        status="access_denied",
+                        state_detail=":".join(probe["signals"])[:500],
+                        last_error="",
+                    )
+                    result = _apply_elsevier_permission_recovery(
+                        workspace,
+                        row,
+                        denied,
+                    )
+                    imported.append(result)
+                    processed.add(row["record_key"])
+                    latest[row["record_key"]] = {
+                        "state": str(result.get("status", "access_denied")),
+                        "signals": [str(result.get("state_detail", ""))[:250]],
+                    }
+                    _close_resolved_page(page)
                 elif probe["state"] in ("article", "pdf"):
                     publisher = (
                         str(item.get("publisher", "generic")).strip().lower()

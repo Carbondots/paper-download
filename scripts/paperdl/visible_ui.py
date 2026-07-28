@@ -31,6 +31,7 @@ VISIBLE_UI_STATUSES = (
     "page_confirmation_needed",
     "retry_exhausted",
 )
+VISIBLE_PDF_IMPORT_STATUSES = VISIBLE_UI_STATUSES + ("access_denied",)
 
 
 def _doi_url(row: Mapping[str, str]) -> str:
@@ -282,6 +283,7 @@ def visible_plan(
                 "publisher": _resolved_publisher(row),
                 "doi_url": _doi_url(row),
                 "status": row.get("status", ""),
+                "state_detail": row.get("state_detail", ""),
                 "manual_inbox": str(manual_inbox(workspace, row)),
                 "browser_action": "Open the DOI in normal Edge; UIA/SendInput handles ordinary Cookie/PDF/download controls and pauses for human challenge/login only.",
                 "requires_human_first": row.get("status") in ("login", "challenge", "cookie_auth_missing"),
@@ -419,7 +421,7 @@ def record_page_state(
 
 
 def import_visible_pdf(workspace: Workspace, record_id: str, source_pdf: Path) -> Dict[str, str]:
-    matches = workspace.selected_rows(statuses=VISIBLE_UI_STATUSES, ids=(record_id,))
+    matches = workspace.selected_rows(statuses=VISIBLE_PDF_IMPORT_STATUSES, ids=(record_id,))
     if not matches:
         raise ValueError("Record was not found or is already complete: %s" % record_id)
     row = matches[0]

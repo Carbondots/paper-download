@@ -1,155 +1,225 @@
 ---
 name: paper-download
-description: Resumable batch acquisition of lawful article PDFs from DOI/title/topic/direct-PDF inputs and CSV, TSV, TXT, LIST, XLSX, or XLSM tables. Use when Codex should try public/OA retrieval first, open a workspace-bound Microsoft Edge session only for first-run or refreshed user login over loopback CDP, transfer only scoped same-user session cookies in memory into private Playwright Chromium, keep that private Chromium warm across later batches, apply Nature-derived article/PDF/challenge/daily-limit detection, stop affected publishers when a daily or bulk limit appears, attempt bounded visible verification actions before user handoff, use screenshots to resolve ambiguous buttons, and validate/archive PDFs.
+description: Resumable lawful acquisition of main-article PDFs from DOI, exact-title, topic, direct-PDF, CSV, TSV, TXT, LIST, XLSX, or XLSM inputs. Use when Codex must run public/OA retrieval first, continue unresolved DOI records through an authorized browser session, classify article/PDF/login/challenge/daily-limit/ambiguous pages before acting, use publisher-specific PDF routes, coordinate rolling parallel pages without duplicate ownership, validate every PDF, and audit the final manifest and registry.
 ---
 
 # Paper Download
 
-## Required fused order
+## Operating contract
 
-1. Normalize and deduplicate table plus inline inputs.
-2. Run paper-download's public/OA/direct-PDF HTTP pass over the whole runnable queue.
-3. Send only unresolved DOI records to the private browser stage.
-4. Reuse the explicitly authorized same-user Edge login in private Playwright Chromium through local-loopback CDP.
-5. Classify each page before any action. Process ordinary article/PDF pages immediately; retain challenge/login pages for the user without blocking ordinary pages in the same five-page batch.
-6. Validate PDF magic, size, EOF, and SHA-256 before marking a record complete.
+Download every lawfully accessible main-article PDF and explicitly account for every unresolved record. Do not assume that the operator wrote this Skill, understands CDP, has publisher-author privileges, or has institutional access. The user handles credentials, OTP, institution selection, and unresolved human verification; the Skill handles ordinary article/PDF navigation, validation, archival, and queue continuation.
 
-`playwright-batch` and its `fused-batch` alias enforce step 2 before starting a browser. Direct-PDF-only records never enter a DOI browser route.
+Use only `scripts/paper_download_launcher.py` for supported state changes. Do not build an ad hoc downloader when a launcher command exists. Never log credentials, Cookie values, authorization headers, signed PDF queries, or raw browser profiles.
 
-## Inputs
+Before acting, read:
 
-Keep the existing table formats and add repeatable inline inputs:
+- [operator-decision-flow.md](references/operator-decision-flow.md) for the state table and recovery rules;
+- [input-output-contract.md](references/input-output-contract.md) for accepted inputs, statuses, and workspace files;
+- [auth-and-session.md](references/auth-and-session.md) for the Edge/private-browser trust boundary;
+- [page-state-and-visible-clicks.md](references/page-state-and-visible-clicks.md) for click and byte-extraction safety;
+- [installation-and-portability.md](references/installation-and-portability.md) for runtime and discovery rules.
 
-- `--doi` or comma-separated `--dois`;
-- `--title` for a unique normalized exact Crossref title match;
-- `--topic` with bounded `--topic-count 1..100`;
-- `--pdf-url` for a public query-free PDF locator. URL fragments are discarded; query-bearing/signed URLs are rejected rather than persisted.
+## Mandatory end-to-end flow
 
-CSV, TSV, TXT, LIST, XLSX, and XLSM tables may mix DOI rows and `Direct PDF URL`/`PDF URL` rows. DOI and URL identities share one manifest, deduplication pass, progress model, and request-to-record audit file. Do not claim PMID support: this fused intake has no PMID resolver.
+Execute this order. Do not skip ahead because a publisher page looks downloadable.
+
+1. Resolve `$SKILL_ROOT`, run `doctor` on a new machine, and create or reuse one workspace.
+2. Run `init` to normalize and deduplicate all table and inline inputs into one manifest.
+3. Run `fast` over the whole runnable queue. This public/OA/direct-PDF pass must finish before browser work.
+4. Run `status`; read `download_summary.json` and `browser_action_required.json`.
+5. If no unresolved DOI remains, skip browser setup and go to final audit.
+6. Before the first browser controller, always run the workspace-bound Edge access preflight. If a publisher asks for authentication, let the user complete it; when the required publisher pages are ordinary and accessible, record explicit confirmation.
+7. Start or resume one rolling browser controller. Reuse its owned session; do not start a second controller for the same targets.
+8. For every page, classify fresh state before any click, reload, download, or close action.
+9. Dispatch by the state table. A blocked page blocks only its own slot; ordinary records continue whenever another slot is available.
+10. On article/PDF states, bind all routes and bytes to the exact current DOI or PII and follow the safe acquisition order.
+11. Mark `downloaded` only after PDF magic, configured size, EOF, browser-print-artifact rejection, exact article identity evidence, and SHA-256 validation plus registry import.
+12. Close only the completed record's owned pages, release the slot, and immediately refill it when the gate allows.
+13. When the queue is exhausted, stop exact controller/monitor PIDs, then rebuild and audit the registry. Do not report completion from a summary count alone.
+
+## First-run commands
 
 ```powershell
-python -X utf8 "$SKILL_ROOT\scripts\paper_download_launcher.py" init `
+$PD = "$SKILL_ROOT\scripts\paper_download_launcher.py"
+
+python -X utf8 $PD doctor --probe-browser
+
+python -X utf8 $PD init `
   --workspace "C:\path\papers_download" `
-  --input "C:\path\papers.xlsx" `
-  --doi "10.1038/example" `
-  --title "Exact article title" `
-  --topic "perovskite stability" --topic-count 20 `
-  --pdf-url "https://repository.example/article.pdf"
+  --input "C:\path\papers.xlsx"
+
+python -X utf8 $PD fast `
+  --workspace "C:\path\papers_download"
+
+python -X utf8 $PD status `
+  --workspace "C:\path\papers_download"
 ```
 
-## Edge login and private CDP handoff
+`init` also accepts repeatable `--doi`, comma-separated `--dois`, exact `--title`, bounded `--topic` plus `--topic-count 1..100`, and public query-free `--pdf-url`. Direct-PDF-only records never enter a DOI browser route. An ordinary article URL without a DOI is not a stable browser identity; resolve a DOI first or record the row as unsupported.
 
-Use installed Microsoft Edge only for user-controlled publisher login or later re-authentication. `login-open` starts Edge once with a workspace-owned profile under `_private_runtime` and a random loopback CDP port. Credentials, OTP, institution selection, and complex verification stay with the user; keep this Edge window open after login.
-
-```powershell
-python -X utf8 "$SKILL_ROOT\scripts\paper_download_launcher.py" login-open `
-  --workspace "C:\path\papers_download" --source-profile Default `
-  --confirm-open-login-pages
-```
-
-After the user says `已登录`, bind confirmation to the live Edge session ID, PID, process creation marker, profile fingerprint, and loopback endpoint. Do not close Edge:
+If browser access is required:
 
 ```powershell
-python -X utf8 "$SKILL_ROOT\scripts\paper_download_launcher.py" login-confirm `
-  --workspace "C:\path\papers_download" --source-profile Default --confirm-user-logged-in
-```
-
-If a private Chromium batch is already retained, refresh that exact session instead of starting another browser. This validates both browser PIDs and every retained target, transfers only the retained records' scoped cookies in memory, reloads only pages classified as login/auth-missing, and keeps Edge open:
-
-```powershell
-python -X utf8 "$SKILL_ROOT\scripts\paper_download_launcher.py" playwright-batch `
-  --workspace "C:\path\papers_download" --source-profile Default `
-  --refresh-retained-session --authorize-session-transfer `
-  --reuse-live-edge-session
-```
-
-If the previous batch left a warm private Chromium session, reuse it directly instead of reopening Edge. Each retained session records its workspace-relative Chromium profile. If that owned Chromium process was closed, the same command may restart that exact profile only after confirming the recorded PID has exited; stale challenge/login targets are deferred back to the manifest rather than reopened ahead of the ordinary queue:
-
-```powershell
-python -X utf8 "$SKILL_ROOT\scripts\paper_download_launcher.py" playwright-batch `
+python -X utf8 $PD login-open `
   --workspace "C:\path\papers_download" `
-  --reuse-private-chromium-session `
-  --confirm-playwright-batch
-```
+  --source-profile Default --confirm-open-login-pages
 
-For a retained session created by an older Skill version before `chromium_profile_root` was recorded, bind its known stopped profile once with `--bind-stopped-private-profile "_private_runtime/playwright_chromium_profile_<timestamp>"`. The binding accepts only an existing workspace-relative profile under `_private_runtime`, rejects a still-running recorded PID, and is then reused by the normal command above.
+# Run only after the user explicitly confirms that login is complete.
+python -X utf8 $PD login-confirm `
+  --workspace "C:\path\papers_download" `
+  --source-profile Default --confirm-user-logged-in
 
-Start the fused batch with per-run authorization and reuse the still-running Edge session:
-
-```powershell
-python -X utf8 "$SKILL_ROOT\scripts\paper_download_launcher.py" fused-batch `
+python -X utf8 $PD fused-batch `
   --workspace "C:\path\papers_download" `
   --source-profile Default --batch-size 5 `
+  --drain-batches 20 `
   --first-check-seconds 90 --final-check-seconds 90 `
   --confirm-playwright-batch --authorize-session-transfer `
   --reuse-live-edge-session
 ```
 
-The running source Edge and private Playwright Chromium use allowlisted loopback-CDP commands. The command must not contain `--enable-automation`, `--test-type`, or `--disable-infobars`; do not add arbitrary browser arguments. Validate the live Edge PID before reading cookies, filter values to requested publisher/DOI domains, copy them only in memory, detach without closing Edge, and never print or serialize them outside the private browser profile. Use `--legacy-closed-profile-session --source-browser-closed --source-user-data <path>` only when explicitly selecting the old closed-profile path.
+`doctor` needs no workspace for a dependency/browser probe and does not launch a browser. `source-profile` is an alias inside the workspace-managed Edge profile, not permission to attach to the user's normal default Edge data directory.
 
-“Private Chromium” means a workspace-isolated persistent profile, not incognito mode. Profile reuse preserves browser-owned Cookie/localStorage state for the same Windows user and machine, subject to publisher expiry and risk-control invalidation. It does not copy Edge passwords, saved usernames, password-manager entries, form-autofill data, OTPs, or institution-selection form data into private Chromium; a current access session represented by allowed scoped Cookies may still carry an institutional authorization state. If the restored site session has expired, reopen the workspace Edge for user login and perform the scoped in-memory Cookie refresh; never ask the Skill to auto-fill credentials.
+## Choose the next command
 
-## Nature-style recognition plus paper-download safeguards
+- New input or changed input: run `init`, then `fast`, then `status`.
+- First browser controller, with or without a credential prompt: run `login-open`; after the access preflight is complete and any required login is finished, run `login-confirm`, then `fused-batch --reuse-live-edge-session`.
+- Warm owned private Chromium exists: run `playwright-batch --reuse-private-chromium-session --confirm-playwright-batch`; do not reopen Edge.
+- User just said `已验证`: immediately run `playwright-batch --resume-playwright-session --confirm-user-verified`. Do not wait for the next 90-second tick.
+- No user verification claim, only a timed review: run `playwright-batch --review-retained-session`.
+- Edge login was refreshed while retained Chromium remains alive: run `playwright-batch --refresh-retained-session --authorize-session-transfer --reuse-live-edge-session`.
+- Controller stopped but owned Chromium is still alive: retry the normal continuation first. Add `--recover-missing-retained-targets` only after the controller reports missing retained targets.
+- User already lawfully obtained one exact PDF: run `import-visible --workspace <workspace> --id <record-id> --pdf <path>`; this validates and binds the file to one record.
+- External page inspection proved a state: use `record-page-state`; never hand-edit retained-session JSON.
+- Need a read-only progress snapshot: run `status` or `throughput-report`; do not repeatedly parse every event log.
 
-Collect bounded evidence across up to 24 frames and open shadow roots from visible controls, accessibility labels, titles, `href`, MIME/`rel`/`download`, `data-href`, `data-url`, `data-download-url`, `citation_pdf_url`, alternate PDF links, embedded viewers, page URL/title/body, frame URLs, and visible labels. Preserve Nature's detection inventory for CAPTCHA, reCAPTCHA, hCaptcha, Cloudflare Turnstile, ScienceDirect robot checks, Geetest, Yidun, Aliyun, DingXiang, generic slider/puzzle controls, CAS/CARSI/Shibboleth/SSO, CNKI login, and access-denied walls.
+For a finite unattended queue, set `--drain-batches` to a bounded value at least `ceil(unresolved DOI / max_work_pages)` and no more than 100. The controller stops earlier when no runnable DOI remains or every live slot is legitimately retained. Do not start another controller to “help” the same queue.
 
-Merge and rank that evidence for three actions: article-to-PDF, viewer download, and authenticated in-page PDF fetch. Exact PDF/ePDF/View/Open/Download controls and PDF MIME/routes score positively. On ScienceDirect, a `/pdfft` route whose PII equals the current article PII must outrank recommendation/reference-article PDF routes; the visible “Other users also viewed these articles” modal may be closed only through its unique `close window` control. Citation, RIS/BibTeX/EndNote, supporting information, source data, figures/tables, full issue/bulk download, export, references, permissions, CAJ, HTML reading, and verification controls are hard negatives. Hidden, disabled, tiny, ambiguous, or below-threshold controls are not clicked.
+The normal worker is workspace-isolated private Playwright Chromium after scoped same-user session transfer from Edge. If the configured retry budget is exhausted because that owned browser cannot preserve access or safely acquire an ordinary PDF, stop and ask whether to use workspace-bound Edge/local CDP as an explicit fallback. Never silently switch workers. In Edge fallback mode, all native-viewer Save prohibitions below still apply.
 
-Before every click, classify and re-read fresh DOM evidence, pin the chosen node to an `ElementHandle`, and cancel if its URL/text fingerprint changed or the node detached. Use the strict order `challenge > daily_limit > PDF > login > article`. Challenge, daily-limit, login, unknown, and action/state mismatch produce zero automatic candidates. A generic Cookie label such as `I agree`, `Accept all`, or `同意` is eligible only inside a bounded ancestor with cookie/privacy/consent semantics. Publisher popups are classified before use; ordinary PDF popups are automated, while an unresolved popup is copied back to the owned tab or retained under its own verified CDP target if the opener closed.
+## Classify, then dispatch
 
-For a selected PDF route, before clicking the article control, first use Nature's authenticated in-page `fetch(..., credentials: "include")` with a byte ceiling and chunked transfer into the private workspace. Browser Fetch redirects are rejected; only CORS/CSP/redirect-unavailable cases may fall back to a scoped-cookie streaming HTTP request whose redirect hops are individually validated as public HTTP(S). The total automated direct-fetch budget is bounded; oversize, non-PDF, HTTP-denied, or challenge-like results never trigger another direct request in the same attempt. URLs and credentials are never logged, and all bytes still pass paper-download's PDF magic/size/EOF/SHA-256 validation. Supporting/ESI/SI files remain hard negatives for the main-article pipeline.
+Use bounded visible evidence from title, URL, content type, article action area, DOM/body, frames, accessible labels, embedded PDF state, and exact identity. Use the implementation's strict class order `challenge > daily_limit > pdf > access_denied/login > article > unknown`, with these refinements:
 
-Persist a workspace-private publisher route policy after a publisher's direct PDF route is verified to fail. Later records from that publisher skip direct fetch, but the Skill still selects and clicks a high-confidence main-PDF control on an ordinary article page, handles the PDF/viewer route, and saves it automatically. For Elsevier, retain only a real challenge page for user interaction and skip bounded automatic verification there. Give every retained challenge an ordinary-batch recheck at 90 seconds; as soon as fresh evidence classifies it as an article or PDF, the Skill—not the user—must complete all ordinary PDF navigation, download/save, validation, archival, and successful-page closure. Explicit human-review rounds recheck again at each 90-second interval. For Chromium's built-in PDF viewer, derive one non-empty, conflict-free current-article PII only from allowlisted Elsevier/ScienceDirect manifest paths and require it to equal the allowlisted top-level PDF path PII. Require exactly one matching top-level PDF page and one matching full-viewport extension OOPIF in that browser context. Before a visible download—which may re-request an expired publisher URL—require the current stable edit/password fields to have explicit known-good types/values; require at least one version-available saved/unsaved-edit field (`hasSavedEdits_` or `hasUnsavedEdits_`) and require every available member of that pair to be explicitly `false`; if both are missing, fail closed. Also require `textboxState_` to equal Chromium's dynamically imported `TextBoxState.INACTIVE`. Then request the viewer plugin's byte-returning `ANNOTATION` save mode for the already-loaded document, enforce the tighter of `max_browser_memory_pdf_bytes` and `max_pdf_bytes`, transfer the bytes in bounded local-CDP chunks, and validate magic/size/EOF/SHA-256. If loaded-byte extraction is unavailable, require exactly one computed-visible, enabled, hit-tested, in-bounds Download control before dispatching trusted mouse input. Apply context-specific CDP download behavior; fall back to the default context only for Chromium's exact `Failed to find browser context` response. Bind `downloadWillBegin` to that page/OOPIF frame ID and PII, correlate same-GUID progress, reject any canceled GUID, and require one exact stable GUID-named file. Restore the prior default download behavior successfully before importing the PDF; on reset failure, stop that path and retain its temporary directory. Never send `Ctrl+S`, because Chromium may open a native Windows Save As dialog outside CDP ownership; retain the page as `page_confirmation_needed` when no unique viewer Download control exists. Reject HTML, multiple files, or any file that fails PDF magic/size/EOF/SHA-256 validation. Do not use Windows Computer Use for browser/PDF actions.
+- Treat login/access evidence as blocking only when it gates the article or current PDF. A fixed header `Login` label does not override a visible ordinary article with a unique current-DOI PDF control.
+- Distinguish recoverable `login`/`cookie_auth_missing` from terminal `access_denied`: the former offers authentication or session recovery; the latter proves lack of access after current identity and entitlement UI are checked.
+- Derive purchase/paywall only from bounded access-entitlement UI near the article header/actions. Body prose such as reagents “purchased from” is not paywall evidence.
+- Match hard-negative tokens as tokens or phrases. `citation` must not match `excitation`, and `ESI` must not match words such as `resistant`.
+- Require corroborating visible challenge evidence; source-code words such as `captcha` or `verify` alone are insufficient.
 
-Treat a publisher daily/bulk download limit as a publisher-scoped operational circuit breaker, never as a challenge or ambiguous button. Persist `daily_limit`, stop PDF actions on every remaining page for that publisher in the current batch, keep at most one live retained CDP sentinel for each limited publisher, and set `publisher_limit_reached`, `limited_publishers`, and `pause_required` in the session. Exclude that publisher from automatic selection and refill released rolling slots from other publishers; `--drain-batches` continues until its normal bounds or no other runnable DOI remains. No click, CAPTCHA action, login refresh, or screenshot-assisted button choice can clear a real limit. Keep the browser profile and sentinel page, wait for the publisher to reset the limit, then run `--review-retained-session`; only a fresh article/PDF classification may resume that publisher.
+Use the complete decision table in [operator-decision-flow.md](references/operator-decision-flow.md). The key page rules are:
 
-If Codex confirms the limit from a retained-page screenshot or visible text outside the running controller, persist the publisher-wide pause through the supported state command, not by editing session JSON: `paper_download_launcher.py record-page-state --workspace <workspace> --id <observed-record-id> --page-state daily_limit --signals <redacted-evidence>`. The command updates all same-publisher retained targets while preserving unrelated challenge/login/manual pages.
+- `article` or `pdf`: acquire, validate, import, close owned pages, refill.
+- `challenge`: retain the exact target, continue other records, and reclassify that target every 90 seconds. Elsevier verification is always handed to the user.
+- `login` or `cookie_auth_missing`: retain the target, re-authenticate in workspace Edge, then refresh only affected retained pages.
+- `daily_limit`: pause only that publisher, retain at most one sentinel, and continue other publishers.
+- `page_confirmation_needed` or `unknown`: preserve evidence and the target; never guess a button.
+- `registry_ambiguous`: stop import for that record, compare expected and actual paths/sizes/SHA-256, quarantine only through a reviewed reconcile plan, then re-run `status`.
+- Elsevier `access_denied`/insufficient-permission UI: first finish every other ordinary accessible record. Then close every task-owned article/PDF page in the private browser context, preserve only its blank anchor, and reopen the exact denied DOI/PII. Repeat at most three full close/reopen rounds. If the third reopened page is still denied, persist `access_denied` with `elsevier_manual_download_required_after_permission_retry_3_of_3`, name the affected records for the user, and accept the lawfully obtained PDF through `import-visible`.
+- Non-Elsevier `access_denied`, or Elsevier denial after the three-round recovery: persist the terminal reason, close the owned page, and refill. Do not reinterpret insufficient entitlement as login unless fresh UI offers a real authentication/session-recovery route.
+- `not_found` or `skipped`: persist the terminal reason, close the owned page, and refill.
+- `failed`: retry only within the configured budget and never repeat a route already proved incompatible.
+- `downloaded`: never download again; close any stale owned page.
 
-## Human verification and five-page fallback
+Ninety seconds is the unattended retained-page review interval, not a global sleep and not a delay after the user says `已验证`.
 
-Before user handoff, run at most two bounded visible verification attempts on the same retained Chromium page when the gate exposes one of these low-scope controls: a simple `Continue`/`Verify`/`确认` button, a visible checkbox-style robot check, or a slider/drag widget with a visible knob and track. Never run those bounded automatic verification attempts for Elsevier; only the real challenge gate goes to the user. The user's responsibility ends when the page becomes an ordinary article/PDF state. Do not read CAPTCHA images, invoke provider callbacks, enter credentials or OTP, solve image grids, or loop retries. Reclassify every retained blocked page at the ordinary batch's 90-second checkpoint on the same Playwright page/CDP target; explicit human-review mode repeats that check every 90 seconds for its configured rounds. Other ordinary pages continue automatically.
+The operator must choose the next action from page/manifest evidence without
+requiring the user to know this Skill's commands or suggest refresh/reopen
+steps. Ask the user only for an irreducibly human action: credentials, OTP,
+institution selection, unresolved verification, approval for an explicit
+worker fallback, or the exact PDF after bounded entitlement recovery is
+exhausted. Every handoff must name the affected records, the visible reason,
+what the user must do, and what the operator will run immediately afterward.
 
-If blocked pages remain, leave the private Chromium pages open for the user. Credentials, OTP, account login, and institution selection return to the workspace Edge followed by `--refresh-retained-session`; unresolved challenge verification stays on its exact retained Chromium target. After the user completes the visible challenge and says `已验证`, resume the same CDP session:
+## Acquire the exact main-article PDF
 
-```powershell
-python -X utf8 "$SKILL_ROOT\scripts\paper_download_launcher.py" playwright-batch `
-  --workspace "C:\path\papers_download" `
-  --resume-playwright-session --confirm-user-verified
-```
+Follow this order for every ordinary article/PDF state:
 
-When the user explicitly requests a human-first challenge batch, pass at most five exact record IDs with `--human-challenge-review --human-review-rounds <n> --reuse-private-chromium-session`. Open them with the normal random sub-five-second stagger, never auto-click verification controls in this mode, and reclassify visible state every 90 seconds. Use `--review-retained-session` for a state review without claiming that the user verified anything; it may continue ordinary PDF/download work only after fresh DOM evidence classifies a retained target as article/PDF.
+1. Create the record's isolated staging directory and verify writability, free-space/file-size budget, and workspace ownership before any network request or publisher click.
+2. Derive one non-empty, conflict-free current DOI or PII from the manifest and current article route.
+3. Query [publisher-pdf-routes-20260724.json](references/publisher-pdf-routes-20260724.json) or run `scripts/publisher_route_lookup.py <publisher>`.
+4. Re-read fresh DOM and require one current-identity main-PDF candidate after excluding citations, references, supporting/ESI/SI files, figures, tables, full issues, bulk actions, permissions, and recommendations.
+5. Before an allowed publisher PDF click, install exact DOI/PII `application/pdf` response capture.
+6. Try one bounded authenticated in-page fetch with `credentials: include`.
+7. Try, in order, the exact captured response body, `Page.getResourceContent`, exact resource/cache body, and validated already-loaded viewer bytes.
+8. If an exact signed PDF is already loaded, exhaust those current-page byte paths before any reload. Reload can expire the route or reopen verification.
+9. Only when the page still classifies as ordinary article/PDF and one fresh, visible, enabled, center-hit-tested current-article control exists may the controller click the publisher PDF or an allowed Download control.
+10. If no safe byte path or unique allowed control exists, persist `page_confirmation_needed`; do not improvise.
+11. Under one workspace lock, validate bytes, reject browser-print artifacts, place the PDF, update manifest and registry, then read back and verify all three before closing any article/PDF page.
 
-If direct in-page fetch and bounded candidate selection still cannot prove the right PDF control, save the private screenshot/probe, classify the page as `page_confirmation_needed`, and use that screenshot in chat with Codex to identify the exact visible button before clicking. Do not guess between ambiguous article, citation, supplementary, or verification controls.
+Never create a main-article candidate with `Page.printToPDF`, browser Print, `Ctrl+P`, “Print to PDF”, or any operating-system PDF printer. Printing an article page, PDF-viewer shell, metadata page, image placeholder, or verification wall creates a structurally valid PDF container without publisher article bytes. Such output is invalid even when its title resembles the article. The central validator hard-rejects known browser/OS print producers, including `Skia/PDF` and `Microsoft Print To PDF`, at every HTTP, visible import, registry, and reconcile entry.
 
-One invocation opens at most five unresolved DOI pages, diversified by publisher first and then filled from the remaining queue. One page's malformed or non-PDF download is isolated as `page_confirmation_needed` so the other channels continue. The retained page map contains only records still needing user action; a closed unresolved target is recreated from its DOI before ownership is persisted. A live retained private session cannot be overwritten by a new batch, and its endpoint is cleared only after the owned Chromium PID is confirmed stopped. Elsevier remains last unless explicitly included.
+In workspace Edge, permanently forbid viewer controls labeled `Save (Ctrl+S)`, `保存 (Ctrl+S)`, or equivalent. Never send `Ctrl+S`, never press `Enter` on a focused viewer Save control, and never automate a native Windows Save As dialog. A direct route that fails does not authorize viewer Save; use exact response/resource/cache/loaded-byte paths or retain the page.
 
-Treat five pages as a rolling ceiling, not five new tabs per command. Retained challenge/login/manual targets consume slots and keep their exact CDP ownership; a limited publisher consumes at most one sentinel slot. At the start of a continuation batch, re-probe every retained target first; if it has become an article/PDF, complete its ordinary download and close it, then fill the released slot. Probe all newly launched pages before entering any slow click or viewer-save path. Persist target ownership before slow work, record deterministic stage timings, and continue refilling released slots until the configured run bound is reached, no runnable DOI remains, or all five live slots are blocked. Never use threads with Playwright sync objects or share a `Workspace` writer across threads.
+Publisher landmarks:
 
-Use `--drain-batches 20` (bounded to `1..100`) for unattended ordinary progress. The first round may reuse the authorized Edge session; later rounds reuse the same private Chromium directly. Stop automatically when all five slots are retained for user action, when no runnable DOI remains, or when the bound is reached. Keep the default at one batch for targeted or human-review operations.
+- Wiley: PDF/ePDF below DOI metadata and above Abstract; require exact `/doi/pdf/{doi}` or `/doi/epdf/{doi}`, then exact `/doi/pdfdirect/{doi}`.
+- ACS: one current-DOI `/doi/pdf/{doi}` control near title/DOI; install response capture before clicking.
+- RSC: the `Views — PDF — Share` row below DOI/history or its sticky form; accept only exact DOI-suffix `/article-pdf/` or verified Silverchair delivery paths.
+- Elsevier: one current-PII `/science/article/pii/{pii}/pdfft`; after opening, allow the viewer/resource to settle before probing and never repeat the publisher click during that interval.
+- Unknown publisher: use the generic exact-identity candidate rules. If identity, visibility, or main-article scope remains ambiguous, fail closed as `page_confirmation_needed` and add a verified reusable route only after success.
 
-When a batch reports `publisher_limit_reached`, pause only the publishers listed in `limited_publishers` and continue draining unrelated publishers. A retained daily-limit sentinel is a timed pause, not user action; do not ask the user to click or reply `已验证`. After that publisher's reset window, use `--review-retained-session` first. If the limit is gone, the Skill completes ordinary PDF navigation and saving; if it remains, preserve one sentinel and continue the publisher-scoped pause without opening new pages for that publisher.
+Treat route landmarks as hints, never as permission to skip fresh classification, exact identity checks, or PDF validation. Store reusable locations and actions in the machine-readable route JSON; never store fixed screen coordinates or one-time signed URLs.
 
-If the owned Chromium PID exited while paused, its CDP targets cannot be reviewed. Keep the recorded profile, wait for the reset, then restart only one explicit `daily_limit` record as a sentinel: run `playwright-batch --reuse-private-chromium-session --confirm-playwright-batch --include-elsevier --ids <record-id>`. Explicit IDs may select a daily-limit record even when dead retained targets previously filled all five slots; automatic queues never do. The normal stopped-profile recovery restarts the exact profile and probes that one DOI. Requeue same-publisher `daily_limit` siblings as `browser_needed` only after the sentinel produces a fully validated PDF; an article-page classification alone does not prove that the download limit reset.
+## Rolling concurrency, CPU, and ownership
 
-If a controller process is interrupted while its owned private Chromium remains live, first retry the normal continuation. Only when it reports a missing retained target, rerun that same confirmed continuation with `--recover-missing-retained-targets`. The Skill verifies the recorded browser PID and loopback endpoint, keeps every still-owned target, and defers only absent target records back to their existing manifest states before refilling released slots. Never use this flag to bypass a PID, endpoint, or live-target ownership mismatch, and never edit the retained session JSON by hand.
+- Use one global rolling page ceiling across all agents/controllers. The default is five HTTP(S) work pages unless the user and implementation explicitly set another ceiling.
+- Count retained challenge/login/manual targets as work slots. Count at most one daily-limit sentinel per publisher. Do not count the preserved `about:blank` anchor or extension frames as new work pages.
+- Assign every record ID and CDP target to exactly one owner. Parallel agents must receive disjoint record IDs or publisher lanes.
+- Reserve a new-page slot atomically: under the shared gate lock, re-read the global page count, reserve one slot, then create the page. Never let two lanes independently pass the same stale page-count check.
+- Use one manifest/registry writer per workspace. Do not share a `Workspace` writer or Playwright sync object between threads.
+- Start at most one page/CPU gate and one 90-second retained-page poller. Multiple agents must consume their shared state instead of starting duplicate monitors.
+- When the user sets a CPU threshold, measure only the task-owned browser/controller/monitor process tree, not total machine CPU. At the ceiling, pause only page refill; do not kill browsers, downloads, or retained targets. Resume after the configured recovery samples.
+- Probe all newly opened pages before slow viewer work. On success, close the exact completed pages and refill immediately.
+- Use nonblocking navigation with the configured random stagger. Do not open all DOI pages simultaneously.
+- Prefer event-driven progress plus 45–90-second summary reads. Avoid repeated screenshots, duplicate classification, and high-frequency model polling.
+- Stop a retained-page monitor when it has no live reviewable target or when consecutive reviews yield only already-downloaded, missing-target, or unchanged terminal states.
+- Stop processes by verified exact PID/command ownership. Never bulk-kill Edge, Chromium, Python, or all targets.
 
-When opening a batch of DOI pages in private Chromium, do not open them simultaneously. Start each trusted manifest DOI with nonblocking local-CDP `Page.navigate`, then stagger the next new article-page launch with a random 0.8–4.8 second delay. Do not wait for one publisher response before opening the next tab; loading and the 90-second state review are separate phases.
+## Human verification and screenshots
 
-Private Chromium remains the default worker. If repeated private-Chromium attempts cannot preserve login or complete ordinary PDF saving, stop and ask whether the user wants to switch to the workspace-bound Edge with local CDP. This Skill only presents that Edge route as a fallback choice and waits for explicit authorization; it does not create, persist, or silently enable an Edge worker mode.
+Except for Elsevier, the controller may make at most two bounded attempts on a simple visible Continue/Verify control, checkbox-style robot check, or unambiguous slider with a visible knob and track. It must make zero attempts for credentials, OTP, institution selection, QR/image-grid CAPTCHA, ambiguous widgets, or any Elsevier verification. Preserve the exact target for the user when the gate remains.
 
-Inspect throughput without ad hoc log analysis:
+When DOM evidence cannot uniquely identify the state or main-PDF control:
 
-```powershell
-python -X utf8 "$SKILL_ROOT\scripts\paper_download_launcher.py" throughput-report `
-  --workspace "C:\path\papers_download" --hours 24
-```
+1. Capture one full-page long screenshot when available.
+2. If segmented capture is required and the page exceeds six viewports, capture the first three and last three distinct viewport positions.
+3. If the page has six or fewer viewports, capture each existing position once; never duplicate images to reach six.
+4. Record viewport size, device-pixel ratio, visual scale, scroll position, scroll height, and redacted URL.
+5. Use the screenshot only to locate a candidate. Before clicking, re-check fresh DOM, accessible name, href, visibility, exact identity, and hit test.
 
-Use stage medians/p95 and event counts to tune bounded waits. Prefer rolling-slot utilization, probe-first scheduling, retained-page recovery, publisher route policies, and loaded-viewer byte extraction over increasing the five-page ceiling. Do not increase raw visible concurrency when challenge frequency or publisher throttling rises.
+After the first screenshot pack, later 90-second reviews use URL/title/DOM/state evidence only unless the page materially changes. Do not capture the same unchanged page repeatedly.
 
-## Setup, evidence, and migration
+User confirmation can identify where to look, but it never overrides challenge state, wrong DOI/PII, hard negatives, hidden/disabled controls, or PDF validation.
 
-Use `scripts/paper_download_launcher.py`. It prefers `PAPER_DOWNLOAD_PLAYWRIGHT_PYTHON`, then this computer's `F:\Anaconda\envs\mine\python.exe`; otherwise it creates an isolated runtime and installs only missing pinned dependencies/browser assets. `--no-install` reuses an already complete runtime without reinstalling Chromium.
+After the user identifies an ambiguous button, run `playwright-batch --review-retained-session` on the same retained target. The controller must rebuild DOM candidates using the confirmed landmark and may proceed only if the exact current-identity control is now uniquely machine-verifiable. If the confirmation remains screenshot-only or coordinate-only, keep `page_confirmation_needed`; there is no command that converts an unverified coordinate into click authorization.
 
-Read [input-output-contract.md](references/input-output-contract.md), [auth-and-session.md](references/auth-and-session.md), [page-state-and-visible-clicks.md](references/page-state-and-visible-clicks.md), and [installation-and-portability.md](references/installation-and-portability.md).
+For a non-Elsevier challenge, choose the bounded attempt count deterministically: use zero for credentials, OTP, institution/QR/image-grid flows, ambiguous controls, or any missing hit-test evidence; use one for a single simple allowed control; use a second only if the first action caused measurable state progress and a different simple allowed gate remains. Never repeat the same verification action.
 
-Store only redacted state evidence and private screenshots. Transfer packages exclude cookies, profiles, browser runtimes, PDFs, downloads, workspaces, screenshots/HTML, and caches. Validate with the full unit suite and Skill validator, then verify the discovery Junction/symbolic link and compare the canonical/discovery `SKILL.md` SHA-256 hashes.
+## Completion and recovery audit
+
+Do not run `reconcile --apply` while downloads or imports are active.
+
+1. Wait for any current import to finish.
+2. Stop only the exact owned controller, poller, and gate PIDs; preserve unrelated Edge/Chromium processes and the user's blank anchor when requested.
+3. Run non-destructive reconciliation first. Apply quarantine moves only after reviewing the plan.
+4. Rebuild or verify `downloaded_pdf_registry.csv`.
+5. Require equality among downloaded manifest rows, registry rows, and valid PDF files.
+6. For every downloaded row, verify resolved path, byte size, `%PDF-` magic, trailing `%%EOF`, absence of browser/OS print-producer markers, stable file metadata during hashing, exact DOI/title identity evidence, and SHA-256.
+7. Audit `manual_inbox`, staging, downloads, and quarantine by path and SHA-256. Copied files consume additional disk space; moved files do not remain at the original path. Delete no duplicate staging copy without an explicit deletion authorization after path/size/SHA-256 review, and never delete unique, small, or unverified files.
+8. Confirm `remaining = 0`, or report every lawful-access terminal state and its evidence.
+9. Write the timestamped engineering log and archive only the intended files without disturbing unrelated worktree changes.
+
+The standard `playwright-batch` controller owns its configured retained-page checkpoints; do not start a separate poller or CPU gate for the standard path. If an explicitly authorized Edge fallback requires local helper processes, record each command/PID in workspace state, start one of each, and stop those exact PIDs before audit. The launcher has no broad “kill all” command.
+
+Use `reconcile` for the supported registry/quarantine plan. If the installed version has no dedicated full-audit subcommand, perform the remaining final checks as a deterministic read-only manifest/registry/file audit, save its timestamped results, and do not invent a mutating command. The Skill's completion test is the evidence checklist above, not the existence of a particular helper name.
+
+## Setup and portability
+
+The launcher requires Python 3.8+. It prefers `PAPER_DOWNLOAD_PLAYWRIGHT_PYTHON`, then the configured local environment, otherwise an isolated managed runtime. `--no-install` performs detection/reuse only. The Skill never installs or modifies system Edge.
+
+Canonical body: `E:\codex-skill\skills\paper-download`.
+
+Discovery route on this machine: `E:\codex\skills\paper-download`, as one per-Skill Junction/symbolic link. Update only the canonical body, then validate the Skill, verify the route target, and compare canonical/discovery `SKILL.md` SHA-256.
+
+Transfer only `SKILL.md`, `agents`, `assets`, `references`, and `scripts`. Exclude workspaces, PDFs, runtimes, browsers, drivers, profiles, cookies, screenshots/HTML, downloads, locks, logs, and caches.

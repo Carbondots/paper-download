@@ -16,7 +16,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from paperdl.publishers import detect_publisher
 from paperdl.util import atomic_write_json
-from paperdl.visible_ui import confirm_login, import_new_download, login_plan, open_login_pages, record_page_state, snapshot_downloads, visible_plan
+from paperdl.visible_ui import confirm_login, import_new_download, import_visible_pdf, login_plan, open_login_pages, record_page_state, snapshot_downloads, visible_plan
 from paperdl.workspace import Workspace
 
 
@@ -282,6 +282,21 @@ class VisibleUiTests(unittest.TestCase):
             target.write_bytes(valid_pdf() + b"replacement")
             row = workspace.load_manifest()[0]
             updated = import_new_download(workspace, row["record_id"], Path(snapshot["token"]))
+            self.assertEqual(updated["status"], "downloaded")
+
+    def test_manual_pdf_can_resolve_terminal_access_denied_record(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            workspace = workspace_with_rows(root)
+            row = workspace.load_manifest()[0]
+            workspace.update_row(
+                row["record_key"],
+                status="access_denied",
+                state_detail="elsevier_manual_download_required_after_permission_retry_3_of_3",
+            )
+            source = root / "manual.pdf"
+            source.write_bytes(valid_pdf())
+            updated = import_visible_pdf(workspace, row["record_id"], source)
             self.assertEqual(updated["status"], "downloaded")
 
 

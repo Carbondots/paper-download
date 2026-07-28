@@ -47,14 +47,21 @@ CSV output neutralizes cells beginning with formula characters so opening state 
 
 - `pending`: not attempted or safely reset.
 - `downloaded`: registry-confirmed verified PDF.
-- `browser_needed`: queued for normal-Edge visible recognition/clicks.
+- `browser_needed`: queued for visible recognition/clicks in the currently authorized browser worker; this status does not choose Edge versus private Chromium.
 - `login`, `cookie_auth_missing`: human credential/access action required; ordinary clicks resume afterward.
-- `challenge`: CAPTCHA/Turnstile/request-verification action required; automated candidates are empty.
+- `challenge`: CAPTCHA/Turnstile/request-verification action required; automated article/PDF candidates are empty. A separate bounded verification candidate may exist only under the simple-control rules in the page protocol.
 - `daily_limit`: publisher daily/bulk limit detected; pause that publisher, retain at most one exact sentinel page per limited publisher, continue unrelated publishers, and do not treat it as human verification or manual button confirmation.
 - `page_confirmation_needed`: DOM/page evidence, control candidate, or download result was ambiguous; no blind click is allowed.
 - `registry_ambiguous`: name/hash conflict; do not overwrite.
 - `retry_exhausted`: eligible for explicit visible-click retry after the cause is reviewed.
-- `not_found`, `access_denied`, `skipped`: terminal by policy/state.
+- `not_found`, `skipped`: terminal by policy/state.
+- `access_denied`: terminal except while Elsevier entitlement recovery is
+  queued as `browser_needed` with
+  `state_detail=elsevier_permission_retry_pending_N_of_3`. After reopened
+  round 3, the terminal detail starts with
+  `elsevier_manual_download_required_after_permission_retry_3_of_3`.
+  `import-visible` accepts that terminal record so a lawfully obtained exact
+  PDF can still pass normal validation and registry import.
 - `failed`: retryable operational error within configured ceilings.
 
 ## Reconciliation

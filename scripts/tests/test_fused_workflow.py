@@ -18,6 +18,7 @@ import paperdl.playwright_batch as playwright_batch_module  # noqa: E402
 from paperdl.workspace import Workspace  # noqa: E402
 from paperdl.playwright_batch import (  # noqa: E402
     _allowed_cookie,
+    _apply_elsevier_permission_recovery,
     _available_batch_slots,
     _authorized_record_cookie_urls,
     _cookie_scope_urls,
@@ -31,6 +32,7 @@ from paperdl.playwright_batch import (  # noqa: E402
     _normalize_prior_retained_metadata,
     _partition_retained_metadata,
     _release_daily_limit_rows_after_sentinel,
+    _reset_elsevier_permission_retry_pages,
     _resume_retained_pages_in_context,
     _resume_page_for_row,
     _select_representatives,
@@ -496,6 +498,55 @@ class FusedWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(len(selected), 5)
 
+    def test_elsevier_permission_denial_gets_three_reopen_rounds_then_manual(self):
+        with tempfile.TemporaryDirectory() as raw:
+            workspace = Workspace(Path(raw) / "workspace")
+            workspace.initialize_from_rows([{"DOI": "10.1016/permission-test"}])
+            row = workspace.load_manifest()[0]
+            for expected_round in (1, 2, 3):
+                denied = workspace.update_row(
+                    row["record_key"],
+                    status="access_denied",
+                    state_detail="insufficient_permissions",
+                )
+                updated = _apply_elsevier_permission_recovery(
+                    workspace,
+                    row,
+                    denied,
+                )
+                self.assertEqual(updated["status"], "browser_needed")
+                self.assertTrue(
+                    updated["state_detail"].startswith(
+                        "elsevier_permission_retry_pending_%s_of_3" % expected_round
+                    )
+                )
+                row = updated
+            denied = workspace.update_row(
+                row["record_key"],
+                status="access_denied",
+                state_detail="insufficient_permissions",
+            )
+            final = _apply_elsevier_permission_recovery(workspace, row, denied)
+            self.assertEqual(final["status"], "access_denied")
+            self.assertTrue(
+                final["state_detail"].startswith(
+                    "elsevier_manual_download_required_after_permission_retry_3_of_3"
+                )
+            )
+
+    def test_non_elsevier_access_denial_remains_terminal(self):
+        with tempfile.TemporaryDirectory() as raw:
+            workspace = _doi_workspace(Path(raw))
+            row = workspace.load_manifest()[0]
+            denied = workspace.update_row(
+                row["record_key"],
+                status="access_denied",
+                state_detail="institution_has_no_entitlement",
+            )
+            final = _apply_elsevier_permission_recovery(workspace, row, denied)
+            self.assertEqual(final["status"], "access_denied")
+            self.assertEqual(final["state_detail"], "institution_has_no_entitlement")
+
     def test_authenticated_fetch_revalidates_redirect_before_following(self):
         class RedirectResponse:
             status_code = 302
@@ -758,6 +809,76 @@ class FusedWorkflowTests(unittest.TestCase):
             self.assertEqual(selected[0]["record_id"], rows[3]["record_id"])
             self.assertEqual(len(selected), 1)
             self.assertEqual(selected[0]["status"], "browser_needed")
+
+    def test_elsevier_permission_retry_waits_for_other_ordinary_records(self):
+        permission_retry = {
+            "record_id": "pd_elsevier",
+            "publisher": "elsevier",
+            "status": "browser_needed",
+            "state_detail": "elsevier_permission_retry_pending_1_of_3",
+        }
+        ordinary = {
+            "record_id": "pd_wiley",
+            "publisher": "wiley",
+            "status": "browser_needed",
+            "state_detail": "",
+        }
+        with mock.patch.object(
+            playwright_batch_module,
+            "visible_plan",
+            return_value={"items": [permission_retry, ordinary]},
+        ):
+            selected = _select_representatives(
+                mock.Mock(),
+                batch_size=5,
+                ids=None,
+                publishers=None,
+                include_elsevier=True,
+            )
+        self.assertEqual(selected, [ordinary])
+
+    def test_elsevier_permission_retry_runs_when_ordinary_queue_is_empty(self):
+        permission_retry = {
+            "record_id": "pd_elsevier",
+            "publisher": "elsevier",
+            "status": "browser_needed",
+            "state_detail": "elsevier_permission_retry_pending_2_of_3",
+        }
+        with mock.patch.object(
+            playwright_batch_module,
+            "visible_plan",
+            return_value={"items": [permission_retry]},
+        ):
+            selected = _select_representatives(
+                mock.Mock(),
+                batch_size=5,
+                ids=None,
+                publishers=None,
+                include_elsevier=True,
+            )
+        self.assertEqual(selected, [permission_retry])
+
+    def test_permission_retry_page_reset_closes_all_nonblank_task_pages(self):
+        class Page:
+            def __init__(self, url):
+                self.url = url
+                self.closed = False
+
+            def is_closed(self):
+                return self.closed
+
+            def close(self):
+                self.closed = True
+
+        blank = Page("about:blank")
+        article = Page("https://www.sciencedirect.com/science/article/pii/example")
+        viewer = Page("https://www.sciencedirect.com/science/article/pii/example/pdfft")
+        context = SimpleNamespace(pages=[blank, article, viewer])
+        closed = _reset_elsevier_permission_retry_pages(context)
+        self.assertEqual(closed, 2)
+        self.assertFalse(blank.closed)
+        self.assertTrue(article.closed)
+        self.assertTrue(viewer.closed)
 
     def test_publisher_diversification_never_exceeds_five_records(self):
         items = [

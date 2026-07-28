@@ -590,6 +590,7 @@ def cmd_import_visible(args: argparse.Namespace) -> Dict[str, Any]:
     workspace, lock = _open_workspace_locked(args, "import-visible")
     try:
         result = import_visible_pdf(workspace, args.id, args.pdf)
+        workspace.scan_registry()
         return {"workspace": str(workspace.root), "record": result}
     finally:
         lock.release()
